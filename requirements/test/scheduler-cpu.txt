@@ -1,0 +1,4 @@
+# Minimal test dependencies for CPU-only scheduler unit and integration tests.
+# Keep this focused: requirements/test/cpu.txt installs the full vLLM test matrix.
+pytest>=9.2.0
+tblib

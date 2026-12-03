@@ -16,6 +16,7 @@ class SchedulingPolicy(Enum):
 
     FCFS = "fcfs"
     PRIORITY = "priority"
+    SHORTEST_PREFILL = "shortest_prefill"
 
 
 class RequestQueue(ABC):
@@ -198,6 +199,61 @@ class PriorityRequestQueue(RequestQueue):
             yield heapq.heappop(heap_copy)
 
 
+class ShortestPrefillRequestQueue(RequestQueue):
+    """Order waiting requests by remaining uncached prompt tokens.
+
+    This is a lightweight SPT proxy, not a GPU-time estimator. The key is
+    evaluated when peeking/popping so prefix-cache progress is reflected.
+    """
+
+    def __init__(self) -> None:
+        self._requests: list[Request] = []
+
+    @staticmethod
+    def _key(request: Request) -> tuple[int, float, str]:
+        # num_computed_tokens can include output placeholders from in-flight
+        # async steps; those are not completed prompt tokens.
+        computed_prompt = request.num_computed_tokens - request.num_output_placeholders
+        remaining = max(0, request.num_prompt_tokens - computed_prompt)
+        return (remaining, request.arrival_time, request.request_id)
+
+    def add_request(self, request: Request) -> None:
+        self._requests.append(request)
+
+    def pop_request(self) -> Request:
+        if not self._requests:
+            raise IndexError("pop from empty queue")
+        index = min(range(len(self._requests)), key=lambda i: self._key(self._requests[i]))
+        return self._requests.pop(index)
+
+    def peek_request(self) -> Request:
+        if not self._requests:
+            raise IndexError("peek from an empty queue")
+        return min(self._requests, key=self._key)
+
+    def prepend_request(self, request: Request) -> None:
+        self.add_request(request)
+
+    def prepend_requests(self, requests: Iterable[Request]) -> None:
+        self._requests.extend(requests)
+
+    def remove_request(self, request: Request) -> None:
+        self._requests.remove(request)
+
+    def remove_requests(self, requests: Iterable[Request]) -> None:
+        to_remove = set(requests)
+        self._requests = [r for r in self._requests if r not in to_remove]
+
+    def __bool__(self) -> bool:
+        return bool(self._requests)
+
+    def __len__(self) -> int:
+        return len(self._requests)
+
+    def __iter__(self) -> Iterator[Request]:
+        return iter(sorted(self._requests, key=self._key))
+
+
 class TalliedRequestQueue(RequestQueue):
     """A queue that reports the requests entering and leaving it to a tally."""
 
@@ -259,6 +315,8 @@ def create_request_queue(
         queue = PriorityRequestQueue()
     elif policy == SchedulingPolicy.FCFS:
         queue = FCFSRequestQueue()
+    elif policy == SchedulingPolicy.SHORTEST_PREFILL:
+        queue = ShortestPrefillRequestQueue()
     else:
         raise ValueError(f"Unknown scheduling policy: {policy}")
     return queue if tally is None else TalliedRequestQueue(queue, tally)
