@@ -581,28 +581,34 @@ def _shutdown_subprocesses(
         timeout,
     )
 
-    for proc in procs:
-        if proc.is_alive():
-            proc.terminate()
+    try:
+        for proc in procs:
+            if proc.is_alive():
+                proc.terminate()
 
-    deadline = time.monotonic() + timeout
-    for proc in procs:
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            break
-        if proc.is_alive():
-            proc.join(remaining)
-
-    remaining_pids = [
-        proc.pid for proc in procs if proc.is_alive() and proc.pid is not None
-    ]
-    if remaining_pids:
-        logger.warning(
-            "[shutdown] Subprocess manager: force killing remaining processes count=%d",
-            len(remaining_pids),
-        )
-    for pid in remaining_pids:
-        kill_process_tree(pid)
+        deadline = time.monotonic() + timeout
+        for proc in procs:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            if proc.is_alive():
+                proc.join(remaining)
+    finally:
+        # A second Ctrl+C can interrupt join(). Do not let that skip the
+        # force-kill fallback; the original exception will propagate after
+        # the remaining subprocesses have been handled.
+        remaining_pids = [
+            proc.pid
+            for proc in procs
+            if proc.is_alive() and proc.pid is not None
+        ]
+        if remaining_pids:
+            logger.warning(
+                "[shutdown] Subprocess manager: force killing remaining processes count=%d",
+                len(remaining_pids),
+            )
+        for pid in remaining_pids:
+            kill_process_tree(pid)
 
     logger.debug_once("[shutdown] Subprocess manager: complete")
 
