@@ -1,0 +1,51 @@
+# SPDX-License-Identifier: Apache-2.0
+name: Process lifecycle CPU regression
+
+on:
+  push:
+    branches:
+      - process-lifecycle-ci
+
+permissions:
+  contents: read
+
+jobs:
+  process-lifecycle-regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          python-version: "3.12"
+      - name: Create Python environment
+        run: uv venv --python 3.12 .venv
+      - name: Install CPU-only PyTorch
+        run: uv pip install --python .venv/bin/python torch==2.14.0 --index-url https://download.pytorch.org/whl/cpu
+      - name: Install vLLM in no-device mode
+        env:
+          VLLM_TARGET_DEVICE: empty
+        run: |
+          uv pip install --python .venv/bin/python cmake ninja packaging "setuptools>=77.0.3,<81.0.0" setuptools-scm setuptools-rust wheel jinja2
+          uv pip install --python .venv/bin/python --no-build-isolation -e .
+      - name: Install test dependencies
+        run: uv pip install --python .venv/bin/python pytest pytest-asyncio pytest-timeout tblib
+      - name: Mark tests to skip GPU-only global teardown
+        run: |
+          cat > /tmp/skip_global_cleanup.py <<'PY'
+          import pytest
+
+          def pytest_collection_modifyitems(items):
+              for item in items:
+                  item.add_marker(pytest.mark.skip_global_cleanup)
+          PY
+      - name: Run process lifecycle and adjacent regression tests
+        env:
+          PYTHONPATH: /tmp
+        run: |
+          .venv/bin/python -m pytest -q -p skip_global_cleanup \
+            tests/v1/shutdown/test_rust_frontend_shutdown.py \
+            tests/entrypoints/launchers/api_server/test_api_server_process_manager.py \
+            tests/v1/engine/test_engine_core_shutdown_signal.py \
+            tests/v1/engine/test_startup_watch_processes.py \
+            tests/utils_/test_system_utils.py
