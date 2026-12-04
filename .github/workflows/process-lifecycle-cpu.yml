@@ -42,6 +42,7 @@ jobs:
       - name: Run process lifecycle and adjacent regression tests
         env:
           PYTHONPATH: /tmp
+          VLLM_TARGET_DEVICE: cpu
         run: |
           .venv/bin/python -m pytest -q -p skip_global_cleanup \
             tests/v1/shutdown/test_rust_frontend_shutdown.py \
